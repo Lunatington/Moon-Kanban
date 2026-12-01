@@ -1,0 +1,15 @@
+# Option B — Portainer → Stacks → Add stack → Repository.
+# Portainer clones this repo and builds the image on your Pi (takes ~1 minute, no npm install needed).
+services:
+  moon-kanban:
+    build: .
+    image: moon-kanban:local
+    container_name: moon-kanban
+    restart: unless-stopped
+    ports:
+      - "7777:3000"        # open http://<your-umbrel-ip>:7777 — change the left number if 7777 is taken
+    volumes:
+      - moon-kanban-data:/data
+
+volumes:
+  moon-kanban-data:

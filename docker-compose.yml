@@ -1,0 +1,17 @@
+# Option A — paste this into Portainer → Stacks → Add stack → Web editor.
+# Uses the ready-made image that GitHub Actions builds (works on Raspberry Pi / arm64).
+services:
+  moon-kanban:
+    image: ghcr.io/lunatington/moon-kanban:latest
+    container_name: moon-kanban
+    restart: unless-stopped
+    ports:
+      - "7777:3000"        # open http://<your-umbrel-ip>:7777 — change the left number if 7777 is taken
+    volumes:
+      - moon-kanban-data:/data
+    # environment:
+    #   - COOKIE_SECURE=true   # only if you put it behind HTTPS (e.g. Tailscale / reverse proxy)
+    #   - SESSION_DAYS=30      # how long you stay logged in
+
+volumes:
+  moon-kanban-data:

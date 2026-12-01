@@ -1,0 +1,16 @@
+{
+  "name": "moon-kanban",
+  "version": "1.0.0",
+  "description": "A lightweight, self-hosted personal kanban board with WIP limits, story-point time estimates, a Today planner and auto-archiving.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/index.js",
+    "dev": "MOON_DEV=1 node --watch --disable-warning=ExperimentalWarning server/index.js",
+    "reset-password": "node --disable-warning=ExperimentalWarning server/reset-password.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  }
+}
