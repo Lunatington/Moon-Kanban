@@ -1,4 +1,4 @@
-export const POINTS = [1, 2, 3, 5, 8, 13];
+export const POINTS = [1, 2, 3, 5, 8, 13, 21, 34, 55];
 
 /** 95 → "1h 35m", 30 → "30m", 120 → "2h" */
 export function fmtDuration(min) {
@@ -7,6 +7,24 @@ export function fmtDuration(min) {
   const h = Math.floor(min / 60);
   const m = min % 60;
   return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+/**
+ * Estimate label: hours up to one working day, then working days.
+ * 90 → "1h 30m", 480 → "8h", 960 → "2d", 1200 → "2.5d" (with an 8h day)
+ */
+export function fmtEstimate(min, dayHours = 8) {
+  const dayMin = dayHours * 60;
+  if (!dayMin || min <= dayMin) return fmtDuration(min);
+  return `${Math.round((min / dayMin) * 10) / 10}d`;
+}
+
+/** "about 2 working days" for estimates longer than a day, else null */
+export function fmtWorkdays(min, dayHours = 8) {
+  const dayMin = dayHours * 60;
+  if (!dayMin || min <= dayMin) return null;
+  const d = Math.round((min / dayMin) * 10) / 10;
+  return `about ${d} working day${d === 1 ? '' : 's'}`;
 }
 
 /** Long form for the task editor: "about 1 hour 30 minutes" */

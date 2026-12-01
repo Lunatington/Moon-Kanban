@@ -6,7 +6,7 @@ import {
   state, run, rerender, tasksIn, isFull, bucketById, moveTask, reorderBuckets, activeTagFilter, hasTag, parseHashtags,
 } from '../app.js';
 import { taskCard, openBucketEditor, openTagEditor, pointsPicker, tagChip, ROLE_INFO } from '../components.js';
-import { fmtDuration, minutesFor } from '../time.js';
+import { fmtEstimate, minutesFor } from '../time.js';
 
 // Remember scroll positions across re-renders.
 const scroll = { board: 0, lists: new Map() };
@@ -120,7 +120,7 @@ function tagProgress(tag) {
       h('div.tp-line',
         h('b', `${done} of ${total} done`),
         open.length ? h('span', `${open.length} open`) : h('span.tp-good', 'all done 🎉'),
-        leftMin ? h('span', icon('clock', { size: 12 }), `≈ ${fmtDuration(leftMin)} left`) : null,
+        leftMin ? h('span', icon('clock', { size: 12 }), `≈ ${fmtEstimate(leftMin, settings.dayHours)} left`) : null,
         unestimated ? h('span.muted', `${unestimated} without estimate`) : null,
         blocked ? h('span.tp-blocked', icon('ban', { size: 12 }), `${blocked} blocked`) : null),
       h('div.tp-bar', h('span', { style: { '--fill': String(ratio) } }))),
@@ -184,7 +184,7 @@ function bucketColumn(bucket, filter) {
     }, icon('more'))),
   bucket.wip_limit ? h('div.wip-bar', h('span', { style: { '--fill': `${Math.min(1, tasks.length / bucket.wip_limit)}` } })) : null,
   h('div.bucket-stats',
-    totalMin ? h('span', icon('clock', { size: 12 }), `≈ ${fmtDuration(totalMin)}`) : h('span.muted', 'No estimates'),
+    totalMin ? h('span', icon('clock', { size: 12 }), `≈ ${fmtEstimate(totalMin, state.board.settings.dayHours)}`) : h('span.muted', 'No estimates'),
     filter && shown.length !== tasks.length ? h('span.muted', `${shown.length} of ${tasks.length} shown`) : null,
     bucket.role === 'done' ? h('span', icon('archive', { size: 12 }), `auto-archive ${state.board.settings.archiveAfterHours}h`) : null,
     bucket.role === 'today' ? h('a.link', { href: '#/today' }, icon('sun', { size: 12 }), 'Plan my day') : null),

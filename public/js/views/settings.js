@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { toast, toastError, confirmDialog, busy } from '../ui.js';
 import { state, run } from '../app.js';
 import { tagChip, openTagEditor } from '../components.js';
-import { POINTS, fmtDuration, parseHm, fmtHm } from '../time.js';
+import { POINTS, fmtDuration, fmtWorkdays, parseHm, fmtHm } from '../time.js';
 import { getTheme, setTheme } from '../theme.js';
 
 export function renderSettings({ onLogout }) {
@@ -11,12 +11,16 @@ export function renderSettings({ onLogout }) {
 
   // ----- story points -----
   const pointRows = POINTS.map((p) => {
-    const out = h('span.pt-out', fmtDuration(s.pointsMap[p]));
+    const label = (min) => {
+      const days = fmtWorkdays(min, s.dayHours);
+      return days ? `${fmtDuration(min)} · ${days.replace('about ', '')}` : fmtDuration(min);
+    };
+    const out = h('span.pt-out', label(s.pointsMap[p]));
     const input = h('input.input.input-num', {
       type: 'number', min: 1, max: 10080, step: 5, inputmode: 'numeric', value: s.pointsMap[p], 'aria-label': `Minutes for ${p} story points`,
       onInput: (e) => {
         s.pointsMap[p] = Number(e.target.value);
-        out.textContent = e.target.value ? fmtDuration(Number(e.target.value)) : '—';
+        out.textContent = e.target.value ? label(Number(e.target.value)) : '—';
       },
     });
     return h('div.pt-row', h('span.pt-badge', p, h('small', 'SP')), input, h('span.pt-unit', 'min'), h('span.pt-eq', '='), out);

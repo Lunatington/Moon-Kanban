@@ -113,6 +113,24 @@ test('story points are validated', () => {
   const { store, byName } = setup();
   assert.throws(() => store.createTask({ bucket_id: byName('Backlog').id, title: 'x', points: 4 }), { status: 400 });
   assert.equal(store.createTask({ bucket_id: byName('Backlog').id, title: 'x', points: 13 }).points, 13);
+  assert.equal(store.createTask({ bucket_id: byName('Backlog').id, title: 'x', points: 55 }).points, 55);
+  assert.throws(() => store.createTask({ bucket_id: byName('Backlog').id, title: 'x', points: 89 }), { status: 400 });
+});
+
+test('settings saved before 21/34/55 existed get defaults for the new sizes', () => {
+  const db = openDb(':memory:');
+  const store = createStore(db);
+  // what an older version stored
+  db.prepare("INSERT INTO meta(key, value) VALUES ('settings', ?)").run(JSON.stringify({
+    pointsMap: { 1: 10, 2: 20, 3: 45, 5: 90, 8: 180, 13: 360 }, dayStart: '08:00', dayHours: 6, archiveAfterHours: 24,
+  }));
+  const s = store.getSettings();
+  assert.equal(s.pointsMap[13], 360); // user's own values are kept
+  assert.equal(s.pointsMap[21], 960);
+  assert.equal(s.pointsMap[55], 2400);
+  store.updateSettings({ pointsMap: { 21: 720 } });
+  assert.equal(store.getSettings().pointsMap[21], 720);
+  assert.equal(store.getSettings().pointsMap[1], 10);
 });
 
 test('bucket order must contain every bucket once', () => {

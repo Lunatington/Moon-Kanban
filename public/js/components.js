@@ -2,7 +2,7 @@ import { h, icon } from './dom.js';
 import { api } from './api.js';
 import { openModal, confirmDialog, busy, toast } from './ui.js';
 import { state, run, bucketById, tasksIn, isFull, reorderBuckets, tagById, tagNames, canonicalTagName } from './app.js';
-import { POINTS, fmtDuration, fmtDurationLong, minutesFor, fmtRemaining, fmtRelative } from './time.js';
+import { POINTS, fmtDurationLong, fmtEstimate, fmtWorkdays, minutesFor, fmtRemaining, fmtRelative } from './time.js';
 
 export const COLORS = ['#8b8cf8', '#a78bfa', '#e879f9', '#f472b6', '#f43f5e', '#fb923c', '#fbbf24', '#a3e635', '#34d399', '#2dd4bf', '#38bdf8', '#94a3b8'];
 export const EMOJIS = ['🌌', '🚀', '☀️', '⛔', '🌕', '🌙', '⭐', '🪐', '☄️', '🔥', '💡', '📌', '🎯', '📚', '🏠', '💼', '🛒', '🧘', '🎨', '💪', '🧹', '✉️', '🗓️', '🌱'];
@@ -26,9 +26,11 @@ export function inferRole(name) {
 
 export function pointsChip(points, { showNone = false } = {}) {
   if (!points) return showNone ? h('span.chip.chip-muted', 'No estimate') : null;
-  const min = minutesFor(points, state.board.settings);
-  return h('span.chip.chip-points', { title: `${points} story points ≈ ${fmtDurationLong(min)}` },
-    h('b', points), h('span.chip-unit', 'SP'), h('span.chip-sep'), icon('clock', { size: 12 }), fmtDuration(min));
+  const { settings } = state.board;
+  const min = minutesFor(points, settings);
+  const days = fmtWorkdays(min, settings.dayHours);
+  return h(`span.chip.chip-points${days ? '.multi-day' : ''}`, { title: `${points} story points ≈ ${fmtDurationLong(min)}${days ? ` (${days})` : ''}` },
+    h('b', points), h('span.chip-unit', 'SP'), h('span.chip-sep'), icon('clock', { size: 12 }), fmtEstimate(min, settings.dayHours));
 }
 
 export function archiveCountdown(task) {
@@ -105,7 +107,7 @@ export function pointsPicker(value, onChange, { compact = false } = {}) {
       },
     },
     h('span.pp-num', p ?? '–'),
-    compact ? null : h('span.pp-time', p ? fmtDuration(settings.pointsMap[p]) : 'none'))));
+    compact ? null : h('span.pp-time', p ? fmtEstimate(settings.pointsMap[p], settings.dayHours) : 'none'))));
   };
   render();
   return wrap;
@@ -234,7 +236,12 @@ export function openTaskEditor(task, { defaultBucketId } = {}) {
     estimate.replaceChildren(
       h('div.estimate-icon', icon('clock', { size: 20 })),
       draft.points
-        ? h('div', h('div.estimate-main', `≈ ${fmtDurationLong(min)}`), h('div.estimate-sub', `${draft.points} story point${draft.points === 1 ? '' : 's'}`))
+        ? h('div',
+          h('div.estimate-main', `≈ ${fmtDurationLong(min)}`),
+          h('div.estimate-sub', [
+            `${draft.points} story point${draft.points === 1 ? '' : 's'}`,
+            fmtWorkdays(min, state.board.settings.dayHours),
+          ].filter(Boolean).join(' · ')))
         : h('div', h('div.estimate-main.muted', 'No estimate yet'), h('div.estimate-sub', 'Pick story points to see how long this takes')),
     );
   };

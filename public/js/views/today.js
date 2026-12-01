@@ -5,7 +5,7 @@ import { enableDnd } from '../dnd.js';
 import { state, run, rerender, tasksIn, isFull, bucketById, bucketsOf, firstBucket, moveTask, parseHashtags } from '../app.js';
 import { pointsChip, pointsPicker, openTaskEditor, taskTags } from '../components.js';
 import {
-  fmtDuration, fmtHm, parseHm, minutesNow, minutesFor, startOfToday, moonPhase, fmtTime,
+  fmtDuration, fmtEstimate, fmtHm, parseHm, minutesNow, minutesFor, startOfToday, moonPhase, fmtTime,
 } from '../time.js';
 
 const greeting = (hour) => (hour < 5 ? 'Still up' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening');
@@ -27,9 +27,11 @@ export function renderToday() {
   const groups = todayBuckets.map((bucket) => ({
     bucket,
     slots: tasksIn(bucket.id).map((task) => {
-      const dur = minutesFor(task.points, settings);
+      // A task bigger than one working day only takes up one day of today's plan.
+      const total = minutesFor(task.points, settings);
+      const dur = Math.min(total, settings.dayHours * 60);
       if (!task.points) unestimated++;
-      const slot = { task, start: cursor, end: cursor + dur, dur };
+      const slot = { task, start: cursor, end: cursor + dur, dur, total };
       cursor += dur;
       return slot;
     }),
@@ -152,7 +154,7 @@ export function renderToday() {
   return root;
 }
 
-function slotItem({ task, start, end, dur }, { nowMin, fromNow, overtime }) {
+function slotItem({ task, start, end, dur, total }, { nowMin, fromNow, overtime }) {
   const isNow = dur > 0 && nowMin >= start && nowMin < end;
   const isPast = !fromNow && dur > 0 && end <= nowMin;
 
@@ -184,6 +186,8 @@ function slotItem({ task, start, end, dur }, { nowMin, fromNow, overtime }) {
     h('div.slot-title', task.title, isNow ? h('span.now-pill', 'Now') : null),
     h('div.task-meta',
       pointsChip(task.points, { showNone: true }),
+      total > dur ? h('span.chip.chip-multiday', { title: 'Bigger than one working day — only today’s part is planned' },
+        `today’s part: ${fmtDuration(dur)} of ${fmtEstimate(total, state.board.settings.dayHours)}`) : null,
       task.notes ? h('span.chip.chip-icon', { title: 'Has notes' }, icon('notes', { size: 12 })) : null))));
 }
 

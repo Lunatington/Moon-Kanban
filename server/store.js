@@ -1,13 +1,14 @@
 import { transaction } from './db.js';
 
 export const ROLES = ['normal', 'today', 'blocked', 'done'];
-export const POINTS = [1, 2, 3, 5, 8, 13];
+export const POINTS = [1, 2, 3, 5, 8, 13, 21, 34, 55];
 export const TAG_COLORS = ['#8b8cf8', '#a78bfa', '#e879f9', '#f472b6', '#f43f5e', '#fb923c', '#fbbf24', '#a3e635', '#34d399', '#2dd4bf', '#38bdf8', '#94a3b8'];
 export const MAX_TAGS_PER_TASK = 10;
 
 export const DEFAULT_SETTINGS = Object.freeze({
   // Minutes of work per story-point value. Editable in Settings.
-  pointsMap: { 1: 15, 2: 30, 3: 60, 5: 120, 8: 240, 13: 480 },
+  // 13 = one 8h day, 21 = 2 days, 34 = 3 days, 55 = a 5-day week.
+  pointsMap: { 1: 15, 2: 30, 3: 60, 5: 120, 8: 240, 13: 480, 21: 960, 34: 1440, 55: 2400 },
   dayStart: '09:00',
   dayHours: 8,
   archiveAfterHours: 24,

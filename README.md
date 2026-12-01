@@ -11,7 +11,7 @@ No project management, no teams: just your own todos, with a few ideas that keep
 |---|---|
 | 🪣 **Your own buckets** | Add, rename, recolor, reorder (drag the header) and give each bucket an emoji. |
 | 🚦 **Task limits** | Set a max number of tasks per bucket. When a bucket is full, Moon Kanban won't let you add or drop more tasks into it. |
-| ⏱️ **Story points → time** | Choose 1, 2, 3, 5, 8 or 13 story points and the card shows how long the task takes. You set the minutes per point in Settings (default: 1 SP = 15 min … 13 SP = 8 h). |
+| ⏱️ **Story points → time** | Choose 1, 2, 3, 5, 8, 13, 21, 34 or 55 story points and the card shows how long the task takes. You set the minutes per point in Settings (default: 1 SP = 15 min … 13 SP = 8 h, 21 SP = 2 days, 34 SP = 3 days, 55 SP = a 5-day week). Anything longer than your working day shows in days. |
 | 🏷️ **Tags** | Give tasks tags like `paper` (in the task editor, or type `Write intro #paper` when adding). Click a tag above the board to see only those tasks, with a progress bar: how many are done (archive included), how many are blocked, and roughly how much time is left. |
 | 🌕 **Auto-archive** | Tasks in your **Completed** bucket move to the archive **24 h** later (adjustable). Search, restore or delete them in the Archive. |
 | ⛔ **Blocked = red** | Any card in a **Blocked** bucket turns red. |
