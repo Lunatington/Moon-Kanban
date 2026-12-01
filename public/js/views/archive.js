@@ -1,8 +1,8 @@
 import { h, icon } from '../dom.js';
 import { api } from '../api.js';
 import { openModal, confirmDialog, toastError, toast } from '../ui.js';
-import { state, run, rerender, tasksIn, isFull } from '../app.js';
-import { pointsChip } from '../components.js';
+import { state, run, rerender, tasksIn, isFull, tagById } from '../app.js';
+import { pointsChip, tagChip } from '../components.js';
 import { fmtDate, fmtTime } from '../time.js';
 
 let searchTimer = 0;
@@ -13,7 +13,10 @@ export async function loadArchive() {
   if (loading) return;
   loading = true;
   try {
-    const res = await api.archive(a.q);
+    if (a.tag && !tagById(a.tag)) a.tag = null;
+    // Refresh the board too: tasks may have just been archived, which changes tag counts.
+    const [res, fresh] = await Promise.all([api.archive(a.q, a.tag), api.board()]);
+    state.board = fresh.board;
     a.tasks = res.tasks;
     a.total = res.total;
   } catch (err) {
@@ -56,7 +59,8 @@ export function renderArchive() {
         h('h1.page-title', icon('archive', { size: 22 }), 'Archive'),
         h('p.page-sub', `Completed tasks move here ${state.board.settings.archiveAfterHours} hours after they land in a Completed bucket.`)),
       clearBtn),
-    h('div.search-row', h('span.search-icon', icon('search', { size: 16 })), search));
+    h('div.search-row', h('span.search-icon', icon('search', { size: 16 })), search),
+    archiveTagFilter(a));
 
   if (a.tasks === null) {
     root.append(h('div.loading', h('span.spinner'), 'Loading…'));
@@ -65,8 +69,8 @@ export function renderArchive() {
   if (!a.tasks.length) {
     root.append(h('div.panel.empty-state',
       h('div.empty-moon', '🌑'),
-      h('h3', a.q ? 'Nothing found' : 'The archive is empty'),
-      h('p', a.q ? 'Try a different search.' : 'Finished tasks will drift in here over time.')));
+      h('h3', a.q || a.tag ? 'Nothing found' : 'The archive is empty'),
+      h('p', a.q || a.tag ? 'Try a different search or tag.' : 'Finished tasks will drift in here over time.')));
     return root;
   }
 
@@ -78,7 +82,7 @@ export function renderArchive() {
     groups.get(key).push(t);
   }
 
-  root.append(h('p.result-count', a.q ? `${a.total} match${a.total === 1 ? '' : 'es'}` : `${a.total} archived task${a.total === 1 ? '' : 's'}`));
+  root.append(h('p.result-count', a.q || a.tag ? `${a.total} match${a.total === 1 ? '' : 'es'}` : `${a.total} archived task${a.total === 1 ? '' : 's'}`));
   for (const [, tasks] of groups) {
     root.append(h('section.archive-group',
       h('h2.archive-day', fmtDate(tasks[0].archived_at, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })),
@@ -102,6 +106,7 @@ function archiveRow(task) {
   return h('li.archive-item',
     h('span.done-check', icon('check', { size: 12 })),
     h('div.archive-body',
+      archiveRowTags(task),
       h('div.archive-title', task.title),
       task.notes ? h('p.task-notes', task.notes) : null,
       h('div.task-meta',
@@ -109,6 +114,28 @@ function archiveRow(task) {
         task.completed_at ? h('span.chip.chip-muted', `done ${fmtDate(task.completed_at)} ${fmtTime(task.completed_at)}`) : null,
         task.last_bucket_name ? h('span.chip.chip-muted', `from ${task.last_bucket_name}`) : null)),
     h('div.archive-actions', restoreBtn, delBtn));
+}
+
+function setArchiveTag(id) {
+  state.ui.archive.tag = id;
+  loadArchive();
+}
+
+/** Tag chips with archived tasks, to narrow the archive down to one tag. */
+function archiveTagFilter(a) {
+  const tags = state.board.tags.filter((t) => t.archived > 0 || t.id === a.tag);
+  if (!tags.length) return null;
+  return h('div.tagbar.tagbar-archive', { role: 'toolbar', 'aria-label': 'Filter archive by tag' },
+    h(`button.tag-filter${a.tag ? '' : '.active'}`, { type: 'button', onClick: () => setArchiveTag(null) }, 'All'),
+    tags.map((t) => h(`button.tag-filter${a.tag === t.id ? '.active' : ''}`, {
+      type: 'button', style: { '--tc': t.color },
+      onClick: () => setArchiveTag(a.tag === t.id ? null : t.id),
+    }, h('span.tag-dot'), t.name, h('span.tag-count', String(t.archived)))));
+}
+
+function archiveRowTags(task) {
+  const tags = (task.tags || []).map(tagById).filter(Boolean);
+  return tags.length ? h('div.task-tags', tags.map((t) => tagChip(t, { onClick: () => setArchiveTag(t.id) }))) : null;
 }
 
 function openRestore(task) {

@@ -158,3 +158,103 @@ test('login limiter locks out after 5 failures and recovers', () => {
   lim.fail('ip');
   assert.equal(lim.retryAfter('ip'), 0);
 });
+
+// ---------- tags ----------
+
+test('tasks get tags; tags are reused case-insensitively', () => {
+  const { store, byName } = setup();
+  const a = store.createTask({ bucket_id: byName('Backlog').id, title: 'Write intro', tags: ['paper', '#Research'] });
+  const b = store.createTask({ bucket_id: byName('Backlog').id, title: 'Find sources', tags: ['Paper'] });
+  const tags = store.listTags();
+  assert.deepEqual(tags.map((t) => t.name), ['paper', 'Research']);
+  const paper = tags.find((t) => t.name === 'paper');
+  assert.equal(paper.active, 2);
+  assert.match(paper.color, /^#[0-9a-f]{6}$/);
+  assert.deepEqual(a.tags.length, 2);
+  assert.deepEqual(b.tags, [paper.id]);
+
+  // replace tags on update; dupes collapse
+  const u = store.updateTask(a.id, { tags: ['paper', 'PAPER'] });
+  assert.deepEqual(u.tags, [paper.id]);
+  // leaving tags out keeps them
+  assert.deepEqual(store.updateTask(a.id, { title: 'Write the intro' }).tags, [paper.id]);
+});
+
+test('tag names are validated', () => {
+  const { store, byName } = setup();
+  const bid = byName('Backlog').id;
+  assert.throws(() => store.createTask({ bucket_id: bid, title: 'x', tags: ['a,b'] }), { status: 400 });
+  assert.throws(() => store.createTask({ bucket_id: bid, title: 'x', tags: ['  '] }), { status: 400 });
+  assert.throws(() => store.createTask({ bucket_id: bid, title: 'x', tags: 'paper' }), { status: 400 });
+  assert.throws(() => store.createTask({ bucket_id: bid, title: 'x', tags: Array.from({ length: 11 }, (_, i) => `t${i}`) }), { status: 400 });
+  // a failed create must not leave a task behind
+  assert.equal(store.getBoard().tasks.length, 0);
+});
+
+test('tags can be renamed, recolored and deleted', () => {
+  const { store, byName } = setup();
+  const t = store.createTask({ bucket_id: byName('Backlog').id, title: 'x', tags: ['paper', 'home'] });
+  const [home, paper] = store.listTags();
+  assert.throws(() => store.updateTag(paper.id, { name: 'HOME' }), { status: 409 });
+  store.updateTag(paper.id, { name: 'Thesis', color: '#34d399' });
+  assert.equal(store.listTags().find((g) => g.id === paper.id).name, 'Thesis');
+  store.deleteTag(home.id);
+  assert.deepEqual(store.getBoard().tasks.find((x) => x.id === t.id).tags, [paper.id]);
+});
+
+test('archive can be filtered by tag and searched by tag name', () => {
+  const { store, byName, advance } = setup();
+  const done = byName('Completed').id;
+  store.createTask({ bucket_id: done, title: 'Abstract', tags: ['paper'] });
+  store.createTask({ bucket_id: done, title: 'Laundry', tags: ['home'] });
+  advance(25 * HOUR);
+  store.archiveDue();
+  const paper = store.listTags().find((g) => g.name === 'paper');
+  assert.equal(paper.archived, 1);
+  assert.deepEqual(store.listArchive({ tag: paper.id }).tasks.map((t) => t.title), ['Abstract']);
+  assert.deepEqual(store.listArchive({ search: 'pap' }).tasks.map((t) => t.title), ['Abstract']);
+  assert.deepEqual(store.listArchive().tasks.find((t) => t.title === 'Abstract').tags, [paper.id]);
+});
+
+test('backups keep tags', () => {
+  const a = setup();
+  a.store.createTask({ bucket_id: a.byName('Today').id, title: 'Draft', tags: ['paper'] });
+  a.store.updateTag(a.store.listTags()[0].id, { color: '#f472b6' });
+  const dump = JSON.parse(JSON.stringify(a.store.exportData()));
+  assert.deepEqual(dump.tasks[0].tags, ['paper']);
+
+  const b = setup();
+  b.store.createTask({ bucket_id: b.byName('Today').id, title: 'old', tags: ['gone'] });
+  b.store.importData(dump);
+  const tags = b.store.listTags();
+  assert.deepEqual(tags.map((g) => [g.name, g.color]), [['paper', '#f472b6']]);
+  assert.deepEqual(b.store.getBoard().tasks[0].tags, [tags[0].id]);
+});
+
+test('an existing v1 database is upgraded with tag tables', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'moon-'));
+  const file = join(dir, 'test.db');
+  try {
+    // build a database as version 1 left it
+    const db1 = openDb(file);
+    const s1 = createStore(db1);
+    s1.createUser('luna', 'x');
+    s1.createTask({ bucket_id: s1.listBuckets()[0].id, title: 'from v1' });
+    db1.exec('DROP TABLE task_tags; DROP TABLE tags; PRAGMA user_version = 1;');
+    db1.close();
+
+    const db2 = openDb(file);
+    const s2 = createStore(db2);
+    const board = s2.getBoard();
+    assert.equal(board.tasks[0].title, 'from v1');
+    assert.deepEqual(board.tasks[0].tags, []);
+    s2.updateTask(board.tasks[0].id, { tags: ['paper'] });
+    assert.equal(s2.listTags()[0].name, 'paper');
+    db2.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -10,7 +10,8 @@ export const state = {
     composer: null, // bucket id with an open "add task" composer
     drafts: {}, // bucket id → { title, points }
     todayFromNow: false,
-    archive: { q: '', tasks: null, total: 0 },
+    tagFilter: null, // tag id the board is filtered by
+    archive: { q: '', tag: null, tasks: null, total: 0 },
   },
 };
 
@@ -52,6 +53,36 @@ export const tasksIn = (bucketId) =>
 export const isFull = (bucket) => bucket.wip_limit != null && tasksIn(bucket.id).length >= bucket.wip_limit;
 
 export const todayTasks = () => bucketsOf('today').flatMap((b) => tasksIn(b.id));
+
+export const tagById = (id) => state.board.tags.find((t) => t.id === id);
+export const tagNames = (task) => (task.tags || []).map((id) => tagById(id)?.name).filter(Boolean);
+export const hasTag = (task, tagId) => (task.tags || []).includes(tagId);
+
+/** The tag the board is filtered by, or null (also clears a filter whose tag was deleted). */
+export function activeTagFilter() {
+  const tag = state.ui.tagFilter != null ? tagById(state.ui.tagFilter) : null;
+  if (!tag) state.ui.tagFilter = null;
+  return tag;
+}
+
+/** "Write intro #paper #draft" → { title: 'Write intro', tags: ['paper', 'draft'] } */
+export function parseHashtags(text) {
+  const tags = [];
+  const title = text
+    .replace(/(^|\s)#([^\s#,]{1,30})/gu, (_, space, name) => {
+      tags.push(name);
+      return space;
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { title, tags };
+}
+
+/** Use an existing tag's spelling when the name matches one (case-insensitive). */
+export function canonicalTagName(name) {
+  const clean = String(name).replace(/^#+/, '').replace(/[,#]/g, '').replace(/\s+/g, ' ').trim().slice(0, 30);
+  return state.board.tags.find((t) => t.name.toLowerCase() === clean.toLowerCase())?.name ?? clean;
+}
 
 // ---------- actions ----------
 

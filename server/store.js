@@ -2,6 +2,8 @@ import { transaction } from './db.js';
 
 export const ROLES = ['normal', 'today', 'blocked', 'done'];
 export const POINTS = [1, 2, 3, 5, 8, 13];
+export const TAG_COLORS = ['#8b8cf8', '#a78bfa', '#e879f9', '#f472b6', '#f43f5e', '#fb923c', '#fbbf24', '#a3e635', '#34d399', '#2dd4bf', '#38bdf8', '#94a3b8'];
+export const MAX_TAGS_PER_TASK = 10;
 
 export const DEFAULT_SETTINGS = Object.freeze({
   // Minutes of work per story-point value. Editable in Settings.
@@ -60,6 +62,24 @@ function points(value) {
   const n = Number(value);
   if (!POINTS.includes(n)) throw bad(`Story points must be one of ${POINTS.join(', ')}.`);
   return n;
+}
+
+export function tagName(value) {
+  if (typeof value !== 'string') throw bad('Tag names must be text.');
+  const v = value.replace(/^#+/, '').replace(/\s+/g, ' ').trim();
+  if (!v) throw bad("Tag names can't be empty.");
+  if (v.length > 30) throw bad('Tag names can be at most 30 characters.');
+  if (/[,#]/.test(v)) throw bad('Tag names can’t contain “,” or “#”.');
+  return v;
+}
+
+function tagList(value) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw bad('Tags must be a list of names.');
+  // de-duplicate case-insensitively, keep the first spelling
+  const clean = [...new Map(value.map(tagName).map((n) => [n.toLowerCase(), n])).values()];
+  if (clean.length > MAX_TAGS_PER_TASK) throw bad(`A task can have at most ${MAX_TAGS_PER_TASK} tags.`);
+  return clean;
 }
 
 function id(value, field = 'id') {
@@ -289,6 +309,7 @@ export function createStore(db, { now = Date.now } = {}) {
     const title = str(input.title, 'Title', { min: 1, max: 200 });
     const notes = str(input.notes ?? '', 'Notes', { max: 5000 });
     const pts = points(input.points);
+    const tags = tagList(input.tags);
     return tx(() => {
       const b = requireBucket(input.bucket_id);
       assertRoom(b);
@@ -297,7 +318,9 @@ export function createStore(db, { now = Date.now } = {}) {
       const r = q(`INSERT INTO tasks(bucket_id, title, notes, points, position, created_at, updated_at, completed_at)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(b.id, title, notes, pts, pos, t, t, b.role === 'done' ? t : null);
-      return getTask(Number(r.lastInsertRowid));
+      const taskId = Number(r.lastInsertRowid);
+      if (tags) setTaskTags(taskId, tags);
+      return withTags(getTask(taskId));
     });
   }
 
@@ -308,9 +331,11 @@ export function createStore(db, { now = Date.now } = {}) {
       if (input.title !== undefined) next.title = str(input.title, 'Title', { min: 1, max: 200 });
       if (input.notes !== undefined) next.notes = str(input.notes, 'Notes', { max: 5000 });
       if (input.points !== undefined) next.points = points(input.points);
+      const tags = tagList(input.tags);
       q('UPDATE tasks SET title = ?, notes = ?, points = ?, updated_at = ? WHERE id = ?')
         .run(next.title, next.notes, next.points, now(), task.id);
-      return getTask(task.id);
+      if (tags) setTaskTags(task.id, tags);
+      return withTags(getTask(task.id));
     });
   }
 
@@ -355,15 +380,24 @@ export function createStore(db, { now = Date.now } = {}) {
     return r.changes;
   }
 
-  function listArchive({ search = '', limit = 300 } = {}) {
+  function listArchive({ search = '', tag = null, limit = 300 } = {}) {
     const term = String(search).trim();
     const lim = Math.max(1, Math.min(Number(limit) || 300, 2000));
-    const where = term ? `AND (title LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\')` : '';
-    const like = `%${term.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
-    const params = term ? [like, like] : [];
+    let where = '';
+    const params = [];
+    if (term) {
+      const like = `%${term.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
+      where += ` AND (title LIKE ? ESCAPE '\\' OR notes LIKE ? ESCAPE '\\'
+                 OR id IN (SELECT tt.task_id FROM task_tags tt JOIN tags g ON g.id = tt.tag_id WHERE g.name LIKE ? ESCAPE '\\'))`;
+      params.push(like, like, like);
+    }
+    if (tag) {
+      where += ' AND id IN (SELECT task_id FROM task_tags WHERE tag_id = ?)';
+      params.push(id(tag, 'tag'));
+    }
     const tasks = q(`SELECT * FROM tasks WHERE archived_at IS NOT NULL ${where} ORDER BY archived_at DESC, id DESC LIMIT ${lim}`).all(...params);
     const total = q(`SELECT COUNT(*) AS n FROM tasks WHERE archived_at IS NOT NULL ${where}`).get(...params).n;
-    return { tasks, total };
+    return { tasks: attachTags(tasks), total };
   }
 
   function restoreTask(taskId, input) {
@@ -380,11 +414,74 @@ export function createStore(db, { now = Date.now } = {}) {
 
   const clearArchive = () => q('DELETE FROM tasks WHERE archived_at IS NOT NULL').run().changes;
 
+  // ----- tags -----
+  const getTag = (tagId) => q('SELECT * FROM tags WHERE id = ?').get(tagId);
+
+  function requireTag(tagId) {
+    const t = getTag(id(tagId, 'tag'));
+    if (!t) throw new HttpError(404, 'Tag not found.');
+    return t;
+  }
+
+  /** All tags with how many active / archived tasks use them. */
+  function listTags() {
+    return q(`SELECT g.*,
+        (SELECT COUNT(*) FROM task_tags tt JOIN tasks k ON k.id = tt.task_id WHERE tt.tag_id = g.id AND k.archived_at IS NULL) AS active,
+        (SELECT COUNT(*) FROM task_tags tt JOIN tasks k ON k.id = tt.task_id WHERE tt.tag_id = g.id AND k.archived_at IS NOT NULL) AS archived
+      FROM tags g ORDER BY g.name COLLATE NOCASE`).all();
+  }
+
+  /** Find a tag by name (case-insensitive) or create it with the next palette color. */
+  function ensureTag(name, colorValue) {
+    const existing = q('SELECT * FROM tags WHERE name = ?').get(name);
+    if (existing) return existing;
+    const n = q('SELECT COUNT(*) AS n FROM tags').get().n;
+    const c = colorValue ? color(colorValue) : TAG_COLORS[(n * 5 + 2) % TAG_COLORS.length];
+    const r = q('INSERT INTO tags(name, color, created_at) VALUES (?, ?, ?)').run(name, c, now());
+    return getTag(Number(r.lastInsertRowid));
+  }
+
+  function setTaskTags(taskId, names) {
+    q('DELETE FROM task_tags WHERE task_id = ?').run(taskId);
+    const ins = q('INSERT OR IGNORE INTO task_tags(task_id, tag_id) VALUES (?, ?)');
+    for (const n of names) ins.run(taskId, ensureTag(n).id);
+  }
+
+  /** Adds a `tags` array (tag ids, sorted by tag name) to each task. */
+  function attachTags(tasks) {
+    const map = new Map();
+    for (const r of q('SELECT tt.task_id, tt.tag_id FROM task_tags tt JOIN tags g ON g.id = tt.tag_id ORDER BY g.name COLLATE NOCASE').all()) {
+      if (!map.has(r.task_id)) map.set(r.task_id, []);
+      map.get(r.task_id).push(r.tag_id);
+    }
+    for (const t of tasks) t.tags = map.get(t.id) ?? [];
+    return tasks;
+  }
+  const withTags = (task) => attachTags([task])[0];
+
+  function updateTag(tagId, input) {
+    return tx(() => {
+      const tag = requireTag(tagId);
+      const name = input.name !== undefined ? tagName(input.name) : tag.name;
+      const c = input.color !== undefined ? color(input.color) : tag.color;
+      const clash = q('SELECT id FROM tags WHERE name = ? AND id != ?').get(name, tag.id);
+      if (clash) throw new HttpError(409, `A tag called “${name}” already exists.`);
+      q('UPDATE tags SET name = ?, color = ? WHERE id = ?').run(name, c, tag.id);
+      return getTag(tag.id);
+    });
+  }
+
+  function deleteTag(tagId) {
+    const tag = requireTag(tagId);
+    q('DELETE FROM tags WHERE id = ?').run(tag.id); // task links go via ON DELETE CASCADE
+  }
+
   // ----- board snapshot -----
   function getBoard() {
     return {
       buckets: listBuckets(),
-      tasks: q('SELECT * FROM tasks WHERE archived_at IS NULL ORDER BY bucket_id, position, id').all(),
+      tags: listTags(),
+      tasks: attachTags(q('SELECT * FROM tasks WHERE archived_at IS NULL ORDER BY bucket_id, position, id').all()),
       archivedCount: q('SELECT COUNT(*) AS n FROM tasks WHERE archived_at IS NOT NULL').get().n,
       settings: getSettings(),
       serverTime: now(),
@@ -393,13 +490,16 @@ export function createStore(db, { now = Date.now } = {}) {
 
   // ----- backup -----
   function exportData() {
+    const tagNames = new Map(q('SELECT id, name FROM tags').all().map((g) => [g.id, g.name]));
     return {
       app: 'moon-kanban',
-      format: 1,
+      format: 2,
       exportedAt: new Date(now()).toISOString(),
       settings: getSettings(),
       buckets: listBuckets(),
-      tasks: q('SELECT * FROM tasks ORDER BY id').all(),
+      tags: q('SELECT name, color FROM tags ORDER BY name COLLATE NOCASE').all(),
+      // tasks carry their tag *names*, so backups stay readable and portable
+      tasks: attachTags(q('SELECT * FROM tasks ORDER BY id').all()).map((t) => ({ ...t, tags: t.tags.map((tid) => tagNames.get(tid)) })),
     };
   }
 
@@ -411,7 +511,10 @@ export function createStore(db, { now = Date.now } = {}) {
       const settings = validateSettings(data.settings ?? {}, DEFAULT_SETTINGS);
       q('DELETE FROM tasks').run();
       q('DELETE FROM buckets').run();
+      q('DELETE FROM tags').run();
       setMeta('settings', JSON.stringify(settings));
+
+      for (const g of Array.isArray(data.tags) ? data.tags : []) ensureTag(tagName(g.name), g.color);
 
       const idMap = new Map();
       const insB = q('INSERT INTO buckets(name, icon, color, role, wip_limit, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
@@ -435,7 +538,8 @@ export function createStore(db, { now = Date.now } = {}) {
         let bucketId = idMap.get(t.bucket_id) ?? null;
         let archivedAt = optTime(t.archived_at);
         if (bucketId == null && archivedAt == null) archivedAt = now(); // orphaned active task → archive
-        insT.run(
+        const tags = tagList(Array.isArray(t.tags) ? t.tags.filter((n) => typeof n === 'string') : []);
+        const r = insT.run(
           bucketId,
           str(t.title, 'Title', { min: 1, max: 200 }),
           str(t.notes ?? '', 'Notes', { max: 5000 }),
@@ -447,6 +551,7 @@ export function createStore(db, { now = Date.now } = {}) {
           archivedAt,
           t.last_bucket_name == null ? null : String(t.last_bucket_name).slice(0, 40),
         );
+        if (tags.length) setTaskTags(Number(r.lastInsertRowid), tags);
       }
       // Make completion timestamps consistent with bucket roles.
       q(`UPDATE tasks SET completed_at = NULL WHERE archived_at IS NULL
@@ -463,6 +568,7 @@ export function createStore(db, { now = Date.now } = {}) {
     createSession, getSession, touchSession, deleteSession, deleteSessionsForUser, purgeExpiredSessions,
     listBuckets, createBucket, updateBucket, deleteBucket, reorderBuckets,
     createTask, updateTask, moveTask, deleteTask,
+    listTags, updateTag, deleteTag,
     archiveDue, listArchive, restoreTask, clearArchive,
     getBoard, exportData, importData,
   };

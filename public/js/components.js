@@ -1,7 +1,7 @@
 import { h, icon } from './dom.js';
 import { api } from './api.js';
 import { openModal, confirmDialog, busy, toast } from './ui.js';
-import { state, run, bucketById, tasksIn, isFull, reorderBuckets } from './app.js';
+import { state, run, bucketById, tasksIn, isFull, reorderBuckets, tagById, tagNames, canonicalTagName } from './app.js';
 import { POINTS, fmtDuration, fmtDurationLong, minutesFor, fmtRemaining, fmtRelative } from './time.js';
 
 export const COLORS = ['#8b8cf8', '#a78bfa', '#e879f9', '#f472b6', '#f43f5e', '#fb923c', '#fbbf24', '#a3e635', '#34d399', '#2dd4bf', '#38bdf8', '#94a3b8'];
@@ -37,6 +37,34 @@ export function archiveCountdown(task) {
   return h('span.chip.chip-archive', { title: 'Moves to the archive automatically' }, icon('archive', { size: 12 }), `archives in ${fmtRemaining(ms)}`);
 }
 
+export function tagChip(tag, { onRemove, onClick, active = false } = {}) {
+  const el = h(`${onClick ? 'button' : 'span'}.tag${active ? '.active' : ''}`, {
+    style: { '--tc': tag.color },
+    type: onClick ? 'button' : undefined,
+    title: onClick ? `Show #${tag.name}` : `#${tag.name}`,
+    onClick: onClick ? (e) => {
+      e.stopPropagation();
+      onClick(tag);
+    } : undefined,
+  }, h('span.tag-name', tag.name));
+  if (onRemove) {
+    el.append(h('button.tag-x', {
+      type: 'button', 'aria-label': `Remove tag ${tag.name}`,
+      onMousedown: (e) => e.preventDefault(),
+      onClick: (e) => {
+        e.stopPropagation();
+        onRemove(tag);
+      },
+    }, icon('x', { size: 11 })));
+  }
+  return el;
+}
+
+export function taskTags(task) {
+  const tags = (task.tags || []).map(tagById).filter(Boolean);
+  return tags.length ? h('div.task-tags', tags.map((t) => tagChip(t))) : null;
+}
+
 export function taskCard(task, bucket, { onOpen = () => openTaskEditor(task) } = {}) {
   const role = bucket?.role;
   return h(`article.task${role === 'blocked' ? '.is-blocked' : ''}${role === 'done' ? '.is-done' : ''}`, {
@@ -52,6 +80,7 @@ export function taskCard(task, bucket, { onOpen = () => openTaskEditor(task) } =
     },
   },
   role === 'blocked' ? h('div.task-flag', icon('ban', { size: 12 }), 'Blocked') : null,
+  taskTags(task),
   h('div.task-title', role === 'done' ? h('span.done-check', icon('check', { size: 12 })) : null, task.title),
   task.notes ? h('p.task-notes', task.notes) : null,
   h('div.task-meta', pointsChip(task.points), role === 'done' ? archiveCountdown(task) : null));
@@ -82,6 +111,108 @@ export function pointsPicker(value, onChange, { compact = false } = {}) {
   return wrap;
 }
 
+// ---------- tag input (task editor) ----------
+
+/** Chips for the task's tags + a text field with suggestions. onChange(names) */
+export function tagInput(initial, onChange) {
+  let names = [...initial];
+  let options = []; // current suggestions: tag names, plus the typed text as a new tag
+  let highlight = 0;
+  const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const chips = h('div.tag-input-chips');
+  const suggestions = h('div.tag-suggest');
+  const input = h('input.tag-input-field', {
+    placeholder: 'Add a tag, e.g. paper', maxlength: 30, 'aria-label': 'Add tag', enterkeyhint: 'done',
+    onInput: () => {
+      highlight = 0;
+      renderSuggestions();
+    },
+    onFocus: () => renderSuggestions(),
+    onBlur: () => setTimeout(() => {
+      if (document.activeElement !== input) suggestions.hidden = true;
+    }, 150),
+    onKeydown: (e) => {
+      if (e.key === 'Enter' && input.value.trim()) {
+        // pick the highlighted suggestion (an existing tag if one matches)
+        e.preventDefault();
+        e.stopPropagation();
+        add(options[highlight] ?? input.value);
+      } else if (e.key === ',' && input.value.trim()) {
+        e.preventDefault();
+        add(input.value);
+      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && input.value.trim() && options.length) {
+        e.preventDefault();
+        highlight = (highlight + (e.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+        renderSuggestions();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+      } else if (e.key === 'Backspace' && !input.value && names.length) {
+        remove(names.length - 1);
+      }
+    },
+  });
+  const wrap = h('div.tag-input', { onClick: (e) => e.target === wrap && input.focus() }, chips, input);
+
+  function add(raw) {
+    const name = canonicalTagName(raw);
+    input.value = '';
+    highlight = 0;
+    if (!name || names.some((n) => same(n, name))) return renderSuggestions();
+    if (names.length >= 10) return toast('A task can have at most 10 tags.', 'warn');
+    names.push(name);
+    changed();
+  }
+  function remove(i) {
+    names.splice(i, 1);
+    changed();
+  }
+  function changed() {
+    renderChips();
+    renderSuggestions();
+    onChange([...names]);
+  }
+
+  function renderChips() {
+    chips.replaceChildren(...names.map((name, i) => {
+      const tag = state.board.tags.find((t) => same(t.name, name)) ?? { name, color: '#94a3b8' };
+      return tagChip(tag, { onRemove: () => remove(i) });
+    }));
+  }
+
+  function renderSuggestions() {
+    const q = input.value.replace(/^#+/, '').trim();
+    const matches = state.board.tags
+      .filter((t) => !names.some((n) => same(n, t.name)) && (!q || t.name.toLowerCase().includes(q.toLowerCase())))
+      .sort((a, b) => (b.active + b.archived) - (a.active + a.archived) || a.name.localeCompare(b.name))
+      .slice(0, 8);
+    // an exact match goes first so Enter picks it
+    matches.sort((a, b) => Number(same(b.name, q)) - Number(same(a.name, q)));
+    const isNew = q && !state.board.tags.some((t) => same(t.name, q)) && !names.some((n) => same(n, q));
+    options = [...matches.map((t) => t.name), ...(isNew ? [q] : [])];
+    if (highlight >= options.length) highlight = 0;
+    const opt = (content, value) => h(`button.tag-suggest-opt${q && options[highlight] === value ? '.highlighted' : ''}`, {
+      type: 'button',
+      onMousedown: (e) => e.preventDefault(),
+      onClick: () => {
+        add(value);
+        input.focus();
+      },
+    }, content);
+    suggestions.replaceChildren(
+      ...matches.map((t) => opt(tagChip(t), t.name)),
+      ...(isNew ? [opt([icon('plus', { size: 12 }), `Create “${canonicalTagName(q)}”`], q)] : []),
+    );
+    suggestions.hidden = document.activeElement !== input || !suggestions.childElementCount;
+  }
+
+  renderChips();
+  suggestions.hidden = true;
+  const field = h('div.tag-field', wrap, suggestions);
+  /** Turn any half-typed tag into a real one (used before saving). */
+  field.commit = () => input.value.trim() && add(input.value);
+  return field;
+}
+
 // ---------- task editor ----------
 
 export function openTaskEditor(task, { defaultBucketId } = {}) {
@@ -90,8 +221,11 @@ export function openTaskEditor(task, { defaultBucketId } = {}) {
     title: task?.title ?? '',
     notes: task?.notes ?? '',
     points: task?.points ?? null,
+    tags: task ? tagNames(task) : [],
     bucket_id: task?.bucket_id ?? defaultBucketId ?? state.board.buckets[0]?.id,
   };
+  const originalTags = [...draft.tags];
+  const tagsField = tagInput(draft.tags, (names) => (draft.tags = names));
   const bucket = () => bucketById(draft.bucket_id);
 
   const estimate = h('div.estimate');
@@ -146,11 +280,13 @@ export function openTaskEditor(task, { defaultBucketId } = {}) {
       toast('Give your task a title first.', 'warn');
       return;
     }
-    const fields = { title: draft.title, notes: draft.notes, points: draft.points };
+    tagsField.commit();
+    const fields = { title: draft.title, notes: draft.notes, points: draft.points, tags: draft.tags };
     if (isNew) {
       await run(api.createTask({ ...fields, bucket_id: draft.bucket_id }));
     } else {
-      const changed = fields.title !== task.title || fields.notes !== task.notes || fields.points !== task.points;
+      const tagsChanged = draft.tags.join('\n') !== originalTags.join('\n');
+      const changed = fields.title !== task.title || fields.notes !== task.notes || fields.points !== task.points || tagsChanged;
       if (changed) await run(api.updateTask(task.id, fields));
       if (draft.bucket_id !== task.bucket_id) await run(api.moveTask(task.id, draft.bucket_id, null));
     }
@@ -175,6 +311,7 @@ export function openTaskEditor(task, { defaultBucketId } = {}) {
         renderEstimate();
       }))),
     estimate,
+    h('div.field', h('span.field-label', 'Tags'), tagsField),
     h('label.field', h('span.field-label', 'Notes'), notes),
     isNew ? null : h('p.editor-meta', `Created ${fmtRelative(task.created_at)} · updated ${fmtRelative(task.updated_at)}`));
 
@@ -358,6 +495,72 @@ export function openBucketEditor(bucket) {
     accent: draft.color,
     body,
     footer,
+  });
+  renderPreview();
+}
+
+// ---------- tag editor ----------
+
+export function openTagEditor(tag) {
+  const draft = { name: tag.name, color: tag.color };
+  let m = null;
+
+  const preview = h('div.tag-preview');
+  const renderPreview = () => {
+    m?.panel.style.setProperty('--accent-c', draft.color);
+    preview.replaceChildren(tagChip({ name: draft.name || 'tag', color: draft.color }));
+  };
+
+  const nameInput = h('input.input', {
+    value: draft.name, maxlength: 30, autofocus: true,
+    onInput: (e) => {
+      draft.name = e.target.value;
+      renderPreview();
+    },
+    onKeydown: (e) => e.key === 'Enter' && save().catch(() => {}),
+  });
+
+  const swatches = h('div.swatches');
+  const renderSwatches = () => swatches.replaceChildren(...COLORS.map((c) => h(`button.swatch${c === draft.color ? '.selected' : ''}`, {
+    type: 'button', style: { '--c': c }, 'aria-label': `Color ${c}`,
+    onClick: () => {
+      draft.color = c;
+      renderSwatches();
+      renderPreview();
+    },
+  })));
+  renderSwatches();
+
+  const saveBtn = h('button.btn.btn-primary', { type: 'button' }, 'Save');
+  const save = busy(saveBtn, async () => {
+    await run(api.updateTag(tag.id, { name: draft.name, color: draft.color }));
+    m.close();
+  });
+  saveBtn.addEventListener('click', () => save().catch(() => {}));
+
+  const used = tag.active + tag.archived;
+  const del = h('button.btn.btn-ghost.btn-danger-text', { type: 'button' }, icon('trash', { size: 16 }), 'Delete');
+  del.addEventListener('click', async () => {
+    const ok = await confirmDialog({
+      title: `Delete #${tag.name}?`,
+      message: used ? `The tag is removed from ${used} task${used === 1 ? '' : 's'}. The tasks themselves stay.` : 'No tasks use this tag.',
+      confirmText: 'Delete tag', danger: true,
+    });
+    if (!ok) return;
+    await run(api.deleteTag(tag.id)).catch(() => {});
+    m.close();
+  });
+
+  m = openModal({
+    title: 'Edit tag',
+    subtitle: `Used by ${tag.active} task${tag.active === 1 ? '' : 's'} on the board and ${tag.archived} in the archive.`,
+    className: 'modal-small',
+    accent: draft.color,
+    body: h('div.editor',
+      preview,
+      h('label.field', h('span.field-label', 'Name'), nameInput),
+      h('div.field', h('span.field-label', 'Color'), swatches)),
+    footer: [del, h('span.spacer'), h('button.btn.btn-ghost', { type: 'button', onClick: () => m.close() }, 'Cancel'), saveBtn],
   });
   renderPreview();
 }

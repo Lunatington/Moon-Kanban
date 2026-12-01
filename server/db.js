@@ -52,6 +52,23 @@ const MIGRATIONS = [
   CREATE INDEX tasks_active ON tasks(bucket_id, position) WHERE archived_at IS NULL;
   CREATE INDEX tasks_archived ON tasks(archived_at) WHERE archived_at IS NOT NULL;
   `,
+  // v2 — tags
+  `
+  CREATE TABLE tags (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    color      TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE task_tags (
+    task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    tag_id  INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (task_id, tag_id)
+  );
+
+  CREATE INDEX task_tags_tag ON task_tags(tag_id);
+  `,
 ];
 
 export function openDb(file) {

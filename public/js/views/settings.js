@@ -2,6 +2,7 @@ import { h, icon } from '../dom.js';
 import { api } from '../api.js';
 import { toast, toastError, confirmDialog, busy } from '../ui.js';
 import { state, run } from '../app.js';
+import { tagChip, openTagEditor } from '../components.js';
 import { POINTS, fmtDuration, parseHm, fmtHm } from '../time.js';
 import { getTheme, setTheme } from '../theme.js';
 
@@ -138,6 +139,16 @@ export function renderSettings({ onLogout }) {
         h('div.field', h('span.field-label', 'Password'), pwCurrent, pwNext, h('div.inline', pwBtn)),
         h('div.divider'),
         logoutBtn),
+
+      h('section.panel.settings-card',
+        h('h2.card-title', icon('flag', { size: 18 }), 'Tags'),
+        h('p.card-sub', 'Tags group tasks that belong together, like everything for a paper. Add them in a task, or type #tag when adding one.'),
+        state.board.tags.length
+          ? h('ul.tag-admin', state.board.tags.map((t) => h('li',
+            tagChip(t),
+            h('span.muted', `${t.active} on board · ${t.archived} archived`),
+            h('button.icon-btn', { type: 'button', title: 'Edit tag', 'aria-label': `Edit tag ${t.name}`, onClick: () => openTagEditor(t) }, icon('edit', { size: 15 })))))
+          : h('p.muted', 'No tags yet.')),
 
       h('section.panel.settings-card',
         h('h2.card-title', icon('database', { size: 18 }), 'Backup'),

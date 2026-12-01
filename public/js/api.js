@@ -54,7 +54,10 @@ export const api = {
   moveTask: (id, bucket_id, index) => request('POST', `/api/tasks/${id}/move`, { bucket_id, index }),
   deleteTask: (id) => request('DELETE', `/api/tasks/${id}`),
 
-  archive: (q = '') => request('GET', `/api/archive?q=${encodeURIComponent(q)}`),
+  updateTag: (id, data) => request('PATCH', `/api/tags/${id}`, data),
+  deleteTag: (id) => request('DELETE', `/api/tags/${id}`),
+
+  archive: (q = '', tag = null) => request('GET', `/api/archive?q=${encodeURIComponent(q)}${tag ? `&tag=${tag}` : ''}`),
   restore: (id, bucket_id) => request('POST', `/api/archive/${id}/restore`, { bucket_id }),
   clearArchive: () => request('DELETE', '/api/archive'),
 

@@ -124,7 +124,8 @@ async function logout() {
   await api.logout().catch(() => {});
   state.user = null;
   state.board = null;
-  state.ui.archive = { q: '', tasks: null, total: 0 };
+  state.ui.archive = { q: '', tag: null, tasks: null, total: 0 };
+  state.ui.tagFilter = null;
   renderAuth('login');
 }
 

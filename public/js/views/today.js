@@ -2,8 +2,8 @@ import { h, icon } from '../dom.js';
 import { api } from '../api.js';
 import { toast } from '../ui.js';
 import { enableDnd } from '../dnd.js';
-import { state, run, rerender, tasksIn, isFull, bucketById, bucketsOf, firstBucket, moveTask } from '../app.js';
-import { pointsChip, pointsPicker, openTaskEditor } from '../components.js';
+import { state, run, rerender, tasksIn, isFull, bucketById, bucketsOf, firstBucket, moveTask, parseHashtags } from '../app.js';
+import { pointsChip, pointsPicker, openTaskEditor, taskTags } from '../components.js';
 import {
   fmtDuration, fmtHm, parseHm, minutesNow, minutesFor, startOfToday, moonPhase, fmtTime,
 } from '../time.js';
@@ -180,6 +180,7 @@ function slotItem({ task, start, end, dur }, { nowMin, fromNow, overtime }) {
   },
   doneBtn,
   h('div.slot-body',
+    taskTags(task),
     h('div.slot-title', task.title, isNow ? h('span.now-pill', 'Now') : null),
     h('div.task-meta',
       pointsChip(task.points, { showNone: true }),
@@ -190,15 +191,15 @@ function quickAdd(bucket) {
   const full = isFull(bucket);
   const draft = (state.ui.drafts[`today-${bucket.id}`] ??= { title: '', points: null });
   const input = h('input.input', {
-    placeholder: full ? `“${bucket.name}” is full (${bucket.wip_limit} max)` : 'Add something to today…',
-    maxlength: 200, value: draft.title, disabled: full,
+    placeholder: full ? `“${bucket.name}” is full (${bucket.wip_limit} max)` : 'Add something to today… (#tags work too)',
+    maxlength: 240, value: draft.title, disabled: full,
     onInput: (e) => (draft.title = e.target.value),
     onKeydown: (e) => e.key === 'Enter' && submit(),
   });
   const submit = async () => {
-    const title = draft.title.trim();
+    const { title, tags } = parseHashtags(draft.title);
     if (!title) return input.focus();
-    await run(api.createTask({ bucket_id: bucket.id, title, points: draft.points })).catch(() => {});
+    await run(api.createTask({ bucket_id: bucket.id, title, points: draft.points, tags })).catch(() => {});
     draft.title = '';
     rerender();
     document.querySelector('.quick-add input')?.focus();

@@ -163,10 +163,19 @@ export function createApp(store, { publicDir = config.publicDir, sessionDays = c
     return board();
   });
 
+  route('PATCH', '/api/tags/:id', async (ctx) => {
+    store.updateTag(ctx.params.id, await ctx.body());
+    return board();
+  });
+  route('DELETE', '/api/tags/:id', (ctx) => {
+    store.deleteTag(ctx.params.id);
+    return board();
+  });
+
   // ---------- archive ----------
   route('GET', '/api/archive', (ctx) => {
     store.archiveDue();
-    return store.listArchive({ search: ctx.query.get('q') || '', limit: ctx.query.get('limit') });
+    return store.listArchive({ search: ctx.query.get('q') || '', tag: ctx.query.get('tag') || null, limit: ctx.query.get('limit') });
   });
   route('POST', '/api/archive/:id/restore', async (ctx) => {
     store.restoreTask(ctx.params.id, await ctx.body());
